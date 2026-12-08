@@ -2,6 +2,10 @@
 
 FlowState is a calm, minimal web app that helps you decide what to do based on how you feel right now — instead of forcing your day into a rigid schedule. It asks a simple question each day: **"How are you feeling right now?"** and then plans your tasks around your actual energy and mood.
 
+## Live demo
+
+**[Try FlowState Planner](https://flowstateenergy.lovable.app/)**
+
 ## Setup
 
 Copy `.env.example` to `.env`, then fill in the required values for your environment.
