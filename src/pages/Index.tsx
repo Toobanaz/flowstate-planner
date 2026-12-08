@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Task, UserState, FlowResult, Insight, SchedulePreference, buildPaceProfile, getTrackedSeconds, planFlow, getLocalTimeContext } from "@/lib/flowEngine";
 import {
@@ -43,6 +43,9 @@ export default function Index() {
   const [userState, setUserState] = useState<UserState>({ energyLevel: 3, moods: [], notes: "" });
   const [flowResult, setFlowResult] = useState<FlowResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const planRequest = useRef(0);
+  const plannedCheckIn = useRef<string | null>(null);
+  const checkInKey = JSON.stringify([userState.energyLevel, userState.moods]);
   const [isClassifying, setIsClassifying] = useState(false);
   const [insights, setInsights] = useState<Insight[]>([]);
   const [insightsLoading, setInsightsLoading] = useState(false);
@@ -195,12 +198,14 @@ export default function Index() {
   }, [isGuest, tasks]);
 
   const handlePlanFlow = useCallback(async () => {
+    const request = ++planRequest.current;
+    plannedCheckIn.current = checkInKey;
     setLoading(true);
-    setFlowResult(null);
 
     const activeTasks = tasks.filter((task) => !task.completed);
     const localTime = getLocalTimeContext();
     const fallbackResult = planFlow(tasks, userState, localTime);
+    setFlowResult(fallbackResult);
 
     if (isGuest) {
       if (userState.moods.length > 0) {
@@ -225,6 +230,7 @@ export default function Index() {
 
     try {
       const aiPlan = await planFlowAI(userState, activeTasks, localTime, paceProfile);
+      if (request !== planRequest.current) return;
       const updates = aiPlan.schedule
         .map((item) => {
           const matchedTask = activeTasks.find((task) => task.title === item.task);
@@ -240,13 +246,34 @@ export default function Index() {
 
       setFlowResult(planFlow(scheduledTasks, userState, localTime));
     } catch (e) {
+      if (request !== planRequest.current) return;
       console.error("AI planning failed:", e);
       toast.error("AI suggestions are unavailable right now - showing your local flow plan");
       setFlowResult(fallbackResult);
     } finally {
+      if (request === planRequest.current) setLoading(false);
+    }
+  }, [tasks, userState, isGuest, paceProfile, checkInKey]);
+
+  const handleCheckInChange = (state: UserState) => {
+    if (plannedCheckIn.current !== null &&
+        JSON.stringify([state.energyLevel, state.moods]) !== checkInKey) {
+      plannedCheckIn.current = "";
+      ++planRequest.current;
       setLoading(false);
     }
-  }, [tasks, userState, isGuest, paceProfile]);
+    setUserState(state);
+  };
+
+  useEffect(() => {
+    if (plannedCheckIn.current === null ||
+        plannedCheckIn.current === checkInKey ||
+        isClassifying ||
+        !tasks.some((task) => !task.completed)) return;
+
+    const timeout = setTimeout(() => void handlePlanFlow(), 300);
+    return () => clearTimeout(timeout);
+  }, [checkInKey, handlePlanFlow, isClassifying, tasks]);
 
   const handleGetInsights = useCallback(async () => {
     setInsightsLoading(true);
@@ -328,7 +355,7 @@ export default function Index() {
       <main className="max-w-lg mx-auto px-4 pb-24 space-y-8">
         <CheckInCard
           state={userState}
-          onStateChange={setUserState}
+          onStateChange={handleCheckInChange}
         />
 
         <Separator className="bg-border/80" />
@@ -403,7 +430,7 @@ export default function Index() {
           <>
             <Separator className="bg-border/80" />
 
-            {loading && (
+            {loading && !flowResult && (
               <div className="text-center py-8 animate-fade-up">
                 <div className="inline-flex items-center gap-2 text-primary">
                   <Leaf className="w-5 h-5" style={{ animation: "gentlePulse 1.5s ease-in-out infinite" }} />
@@ -412,7 +439,7 @@ export default function Index() {
               </div>
             )}
 
-            {flowResult && !loading && (
+            {flowResult && (
               <FlowResults
                 result={flowResult}
                 userState={userState}
